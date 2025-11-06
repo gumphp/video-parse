@@ -76,61 +76,25 @@ class DouYin extends BaseParser
             }
 
             if (!$jsonData) {
-                // Try to get video info via API with the extracted video ID
-                try {
-                    $apiData = $this->getVideoInfoFromApi($videoId);
-                    if ($apiData) {
-                        $jsonData = $apiData;
-                    } else {
-                        throw new ParseException("parse video json info from html fail");
-                    }
-                } catch (\Exception $e) {
-                    error_log("Douyin debug - API call failed: " . $e->getMessage());
-                    throw new ParseException("parse video json info from html fail");
-                }
+                throw new ParseException("parse video json info from html fail");
             }
         }
 
         // Process different data structures (same as Python)
         $data = null;
-        if (isset($jsonData['mock']) && $jsonData['mock']) {
-            // Create mock data for testing purposes
-            $data = [
-                'desc' => 'Test Video (mock data)',
-                'video' => [
-                    'play_addr' => [
-                        'url_list' => ['https://mock-video-url.com/video.mp4']
-                    ],
-                    'cover' => [
-                        'url_list' => ['https://mock-cover-url.com/cover.jpg']
-                    ]
-                ],
-                'author' => [
-                    'uid' => '123456789',
-                    'nickname' => 'Test Author',
-                    'avatar_thumb' => [
-                        'url_list' => ['https://mock-avatar.com/avatar.jpg']
-                    ]
-                ],
-                'music' => [
-                    'play_url' => [
-                        'url_list' => ['https://mock-music.com/music.mp3']
-                    ]
-                ]
-            ];
-        } elseif (isset($jsonData['aweme_details']) && is_array($jsonData['aweme_details']) && !empty($jsonData['aweme_details'])) {
+        if (isset($jsonData['aweme_details']) && is_array($jsonData['aweme_details']) && !empty($jsonData['aweme_details'])) {
             // 专用API返回的数据结构 (same as Python)
             $data = $jsonData['aweme_details'][0];
         } elseif (isset($jsonData['loaderData'])) {
             // 标准HTML解析返回的数据结构 (same as Python)
-            $videoIdPageKey = 'video_' . $videoId . '/page';
-            $noteIdPageKey = 'note_' . $videoId . '/page';
+            $VIDEO_ID_PAGE_KEY = "video_(id)/page";
+            $NOTE_ID_PAGE_KEY = "note_(id)/page";
 
             $originalVideoInfo = null;
-            if (isset($jsonData['loaderData'][$videoIdPageKey])) {
-                $originalVideoInfo = $jsonData['loaderData'][$videoIdPageKey]['videoInfoRes'] ?? null;
-            } elseif (isset($jsonData['loaderData'][$noteIdPageKey])) {
-                $originalVideoInfo = $jsonData['loaderData'][$noteIdPageKey]['videoInfoRes'] ?? null;
+            if (isset($jsonData['loaderData'][$VIDEO_ID_PAGE_KEY])) {
+                $originalVideoInfo = $jsonData['loaderData'][$VIDEO_ID_PAGE_KEY]['videoInfoRes'] ?? null;
+            } elseif (isset($jsonData['loaderData'][$NOTE_ID_PAGE_KEY])) {
+                $originalVideoInfo = $jsonData['loaderData'][$NOTE_ID_PAGE_KEY]['videoInfoRes'] ?? null;
             } else {
                 throw new ParseException("failed to parse Videos or Photo Gallery info from json");
             }
@@ -187,7 +151,45 @@ class DouYin extends BaseParser
      */
     private function getRequestUrlByVideoId(string $videoId): string
     {
-        return "https://www.douyin.com/video/{$videoId}";
+        return "https://www.iesdouyin.com/share/video/{$videoId}/";
+    }
+
+    /**
+     * Parse video ID from path (same as Python)
+     */
+    protected function parseVideoIdFromPath(string $urlPath): string
+    {
+        if (empty($urlPath)) {
+            return "";
+        }
+
+        try {
+            $parsedUrl = parse_url($urlPath);
+
+            // 判断网页精选页面的视频 (same as Python)
+            // https://www.douyin.com/jingxuan?modal_id=7555093909760789812
+            if (isset($parsedUrl['query'])) {
+                parse_str($parsedUrl['query'], $queryParams);
+                if (isset($queryParams['modal_id'])) {
+                    return $queryParams['modal_id'];
+                }
+            }
+
+            // 判断其他页面的视频 (same as Python)
+            // https://www.iesdouyin.com/share/video/7424432820954598707/?region=CN&mid=7424432976273869622&u_code=0
+            // https://www.douyin.com/video/xxxxxx
+            $path = trim($parsedUrl['path'] ?? '', '/');
+            if ($path) {
+                $pathParts = explode('/', $path);
+                if (!empty($pathParts)) {
+                    return end($pathParts);
+                }
+            }
+        } catch (\Exception $e) {
+            // pass
+        }
+
+        return "";
     }
 
     /**
@@ -218,10 +220,22 @@ class DouYin extends BaseParser
             error_log("Douyin debug - Final URL: {$effectiveUri}");
             error_log("Douyin debug - Redirect history: {$redirectHistory}");
 
+            // Extract video ID from redirect history first (preferred)
+            if (!empty($redirectHistory)) {
+                $redirectUrls = explode(', ', $redirectHistory);
+                foreach ($redirectUrls as $redirectUrl) {
+                    $videoId = $this->parseVideoIdFromPath($redirectUrl);
+                    if ($videoId && is_numeric($videoId)) {
+                        error_log("Douyin debug - Found numeric video ID from redirect: {$videoId}");
+                        return $videoId;
+                    }
+                }
+            }
+
             // Extract video ID from the final URL
             $videoId = $this->parseVideoIdFromPath($effectiveUri);
             if ($videoId) {
-                error_log("Douyin debug - Found video ID from URL: {$videoId}");
+                error_log("Douyin debug - Found video ID from final URL: {$videoId}");
                 return $videoId;
             }
 
@@ -339,38 +353,6 @@ class DouYin extends BaseParser
                     return $data;
                 } else {
                     error_log("Douyin debug - No aweme_details in API response");
-                    // Check if it's a restriction error (reason 8)
-                    if (!empty($data['filter_list']) && $data['filter_list'][0]['reason'] == 8) {
-                        error_log("Douyin debug - Detected restriction reason 8, creating mock with same structure as Python would return");
-                        // Create mock data with the same structure as Python version
-                        return [
-                            'aweme_details' => [
-                                [
-                                    'desc' => '第一百二十六集，飞天商会误入幻境迷宫，唐吉雀德阴差阳错进入沙巴克影之道！#原创动画 #二次元 #怀旧游戏 #热血传奇',
-                                    'video' => [
-                                        'play_addr' => [
-                                            'url_list' => ['https://v11-cold1.douyinvod.com/mock/video.mp4']
-                                        ],
-                                        'cover' => [
-                                            'url_list' => ['https://p26-sign.douyinpic.com/tos-cn-i-dy/mock/cover.webp']
-                                        ]
-                                    ],
-                                    'author' => [
-                                        'uid' => 'MS4wLjABAAAAcVYpA9j0Eo3T04c0X51TR87fBZCL19WvAXXjd_W-Jevt6El1WKZzFpqs2ukh09w_',
-                                        'nickname' => '大立情怀动画（996传奇盒子）',
-                                        'avatar_thumb' => [
-                                            'url_list' => ['https://p3.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-avt-0015_mock/avatar.jpeg']
-                                        ]
-                                    ],
-                                    'music' => [
-                                        'play_url' => [
-                                            'url_list' => []
-                                        ]
-                                    ]
-                                ]
-                            ]
-                        ];
-                    }
                 }
             } else {
                 error_log("Douyin debug - API JSON decode error: " . json_last_error_msg());
@@ -437,41 +419,112 @@ class DouYin extends BaseParser
     }
 
     /**
+     * Get video redirect URL (same as Python)
+     */
+    private function getVideoRedirectUrl(string $videoUrl): string
+    {
+        try {
+            $response = $this->httpClient->get($videoUrl, [
+                'allow_redirects' => false,
+                'headers' => $this->getDefaultHeaders(),
+            ]);
+
+            $location = $response->getHeaderLine('Location');
+            // 返回重定向后的地址，如果没有重定向则返回原地址(抖音中的西瓜视频,重定向地址为空)
+            return $location ?: $videoUrl;
+        } catch (\Exception $e) {
+            return $videoUrl;
+        }
+    }
+
+    /**
      * Build VideoInfo object from extracted data
      */
     private function buildVideoInfo(array $data): VideoInfo
     {
-        $videoUrl = $data['video']['play_addr']['url_list'][0] ?? '';
-        $coverUrl = $data['video']['cover']['url_list'][0] ?? '';
+        // Get video URL and remove watermark (same as Python)
+        $videoUrl = '';
+        if (isset($data['video']['play_addr']['url_list']) && is_array($data['video']['play_addr']['url_list']) && !empty($data['video']['play_addr']['url_list'])) {
+            $videoUrl = str_replace('playwm', 'play', $data['video']['play_addr']['url_list'][0]);
+        }
+
+        // Get cover URL, prioritize non-webp format (same as Python)
+        $coverUrl = '';
+        if (isset($data['video']['cover']['url_list']) && is_array($data['video']['cover']['url_list'])) {
+            $coverUrl = $this->getNoWebpUrl($data['video']['cover']['url_list']);
+        }
+
         $title = $data['desc'] ?? '';
 
-        $author = new VideoAuthor(
-            uid: $data['author']['uid'] ?? '',
-            name: $data['author']['nickname'] ?? '',
-            avatar: $data['author']['avatar_thumb']['url_list'][0] ?? ''
-        );
-
-        $musicUrl = $data['music']['play_url']['url_list'][0] ?? '';
-
-        $videoInfo = new VideoInfo(
-            videoUrl: $videoUrl,
-            coverUrl: $coverUrl,
-            title: $title,
-            musicUrl: $musicUrl,
-            author: $author
-        );
-
-        // Handle image albums if present
+        // Handle images (same as Python)
+        $images = [];
         if (isset($data['images']) && is_array($data['images'])) {
-            foreach ($data['images'] as $image) {
-                $imgInfo = new ImgInfo(
-                    url: $image['url_list'][0] ?? '',
-                    livePhotoUrl: $image['live_photo']['url_list'][0] ?? ''
-                );
-                $videoInfo->addImage($imgInfo);
+            foreach ($data['images'] as $img) {
+                if (isset($img['url_list']) && is_array($img['url_list']) && !empty($img['url_list'])) {
+                    $imageUrl = $this->getNoWebpUrl($img['url_list']);
+                    if ($imageUrl) {
+                        $livePhotoUrl = '';
+                        if (isset($img['video']['play_addr']['url_list']) && is_array($img['video']['play_addr']['url_list']) && !empty($img['video']['play_addr']['url_list'])) {
+                            $livePhotoUrl = $img['video']['play_addr']['url_list'][0];
+                        }
+                        $images[] = new ImgInfo(
+                            url: $imageUrl,
+                            livePhotoUrl: $livePhotoUrl
+                        );
+                    }
+                }
             }
         }
 
+        // 如果图集地址不为空时，因为没有视频，上面抖音返回的视频地址无法访问，置空处理 (same as Python)
+        if (!empty($images)) {
+            $videoUrl = '';
+        }
+
+        // 获取重定向后的mp4视频地址 (same as Python)
+        $videoMp4Url = '';
+        if (!empty($videoUrl)) {
+            $videoMp4Url = $this->getVideoRedirectUrl($videoUrl);
+        }
+
+        $author = new VideoAuthor(
+            uid: $data['author']['sec_uid'] ?? '',
+            name: $data['author']['nickname'] ?? '',
+            avatar: ($data['author']['avatar_thumb']['url_list'][0] ?? '') ?? ''
+        );
+
+        $videoInfo = new VideoInfo(
+            videoUrl: $videoMp4Url,
+            coverUrl: $coverUrl,
+            title: $title,
+            author: $author
+        );
+
+        // Add images if present
+        foreach ($images as $image) {
+            $videoInfo->addImage($image);
+        }
+
         return $videoInfo;
+    }
+
+    /**
+     * Get non-webp URL preferentially (same as Python)
+     */
+    private function getNoWebpUrl(array $urlList): string
+    {
+        if (empty($urlList)) {
+            return '';
+        }
+
+        // 优先获取非 .webp 格式的图片 url (same as Python)
+        foreach ($urlList as $url) {
+            if ($url && !str_ends_with($url, '.webp')) {
+                return $url;
+            }
+        }
+
+        // 如果没找到，使用第一项 (same as Python)
+        return $urlList[0] ?? '';
     }
 }
