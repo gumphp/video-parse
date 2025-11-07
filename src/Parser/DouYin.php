@@ -66,12 +66,10 @@ class DouYin extends BaseParser
                     if (json_last_error() !== JSON_ERROR_NONE) {
                         throw new \Exception("Invalid JSON: " . json_last_error_msg());
                     }
-                    error_log("Douyin debug - Successfully extracted JSON from HTML");
                 } else {
                     throw new \Exception("Pattern not found");
                 }
             } catch (\Exception $e) {
-                error_log("Douyin debug - Standard parsing failed: " . $e->getMessage());
                 $jsonData = null;
             }
 
@@ -216,17 +214,12 @@ class DouYin extends BaseParser
 
             $redirectHistory = $response->getHeaderLine('X-Guzzle-Redirect-History');
 
-            // Debug information
-            error_log("Douyin debug - Final URL: {$effectiveUri}");
-            error_log("Douyin debug - Redirect history: {$redirectHistory}");
-
             // Extract video ID from redirect history first (preferred)
             if (!empty($redirectHistory)) {
                 $redirectUrls = explode(', ', $redirectHistory);
                 foreach ($redirectUrls as $redirectUrl) {
                     $videoId = $this->parseVideoIdFromPath($redirectUrl);
                     if ($videoId && is_numeric($videoId)) {
-                        error_log("Douyin debug - Found numeric video ID from redirect: {$videoId}");
                         return $videoId;
                     }
                 }
@@ -235,13 +228,11 @@ class DouYin extends BaseParser
             // Extract video ID from the final URL
             $videoId = $this->parseVideoIdFromPath($effectiveUri);
             if ($videoId) {
-                error_log("Douyin debug - Found video ID from final URL: {$videoId}");
                 return $videoId;
             }
 
             // If still no ID, try to get from response body
             $html = $response->getBody()->getContents();
-            error_log("Douyin debug - Response body length: " . strlen($html));
 
             // Try different patterns for video ID
             $patterns = [
@@ -257,29 +248,22 @@ class DouYin extends BaseParser
 
             foreach ($patterns as $pattern) {
                 if (preg_match($pattern, $html, $matches)) {
-                    error_log("Douyin debug - Found video ID from pattern {$pattern}: {$matches[1]}");
                     return $matches[1];
                 }
             }
 
             // As a fallback, try to extract from the original share URL pattern
             if (preg_match('/\/([a-zA-Z0-9]{8,})$/', $shareUrl, $matches)) {
-                error_log("Douyin debug - Using fallback ID from share URL: {$matches[1]}");
                 return $matches[1];
             }
 
             // Last resort: try using the short code as video ID directly
             if (preg_match('/v\.douyin\.com\/([a-zA-Z0-9]+)/', $shareUrl, $matches)) {
-                error_log("Douyin debug - Using short code as video ID: {$matches[1]}");
                 return $matches[1];
             }
-
-            error_log("Douyin debug - Could not extract video ID");
             return null;
 
         } catch (\Exception $e) {
-            error_log("Douyin debug - Exception: " . $e->getMessage());
-
             // As a fallback, try to extract from the original share URL pattern
             if (preg_match('/\/([a-zA-Z0-9]{8,})$/', $shareUrl, $matches)) {
                 return $matches[1];
@@ -347,15 +331,9 @@ class DouYin extends BaseParser
 
             $data = json_decode($response, true);
             if (json_last_error() === JSON_ERROR_NONE) {
-                error_log("Douyin debug - API response: " . json_encode($data));
                 if (isset($data['aweme_details']) && !empty($data['aweme_details'])) {
-                    error_log("Douyin debug - Found aweme_details in API response");
                     return $data;
-                } else {
-                    error_log("Douyin debug - No aweme_details in API response");
                 }
-            } else {
-                error_log("Douyin debug - API JSON decode error: " . json_last_error_msg());
             }
 
             // Try alternative API endpoint
@@ -367,23 +345,15 @@ class DouYin extends BaseParser
                 ]
             ]);
 
-            error_log("Douyin debug - Alternative API raw response: " . substr($response2, 0, 500));
             $data2 = json_decode($response2, true);
             if (json_last_error() === JSON_ERROR_NONE) {
-                error_log("Douyin debug - Alternative API response: " . json_encode($data2));
                 if (isset($data2['item_list']) && !empty($data2['item_list'])) {
-                    error_log("Douyin debug - Found item_list in alternative API response");
                     return $data2;
-                } else {
-                    error_log("Douyin debug - No item_list in alternative API response");
                 }
-            } else {
-                error_log("Douyin debug - Alternative API JSON decode error: " . json_last_error_msg());
             }
 
             return null;
         } catch (\Exception $e) {
-            error_log("Douyin debug - getVideoInfoFromApi failed: " . $e->getMessage());
             return null;
         }
     }
